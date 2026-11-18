@@ -217,7 +217,33 @@ unsafe impl<R: RbHandle, const P: bool, const C: bool> crate::traits::RawObserve
     }
 }
 
-impl<R: RbHandle> Producer for Prod<R> {}
+#[inline]
+fn next_index(index: usize, capacity: NonZeroUsize) -> usize {
+    // Valid cursors are below twice the capacity, which fits in usize.
+    let next = index + 1;
+    if next == 2 * capacity.get() { 0 } else { next }
+}
+
+impl<R: RbHandle> Producer for Prod<R> {
+    fn try_push(&mut self, elem: Self::Item) -> Result<(), Self::Item> {
+        if !self.active {
+            return Err(elem);
+        }
+        let rb = self.rb();
+        let capacity = rb.capacity();
+        let write = rb.write_index();
+        if write.abs_diff(rb.read_released_index()) == capacity.get() {
+            return Err(elem);
+        }
+        let next = next_index(write, capacity);
+        // The released cursor guarantees this slot is vacant until we publish it.
+        unsafe {
+            rb.slot_mut(write).write(elem);
+            rb.set_write_index(next);
+        }
+        Ok(())
+    }
+}
 
 unsafe impl<R: RbHandle> crate::traits::RawProducer for Prod<R> {
     #[inline]
@@ -228,16 +254,43 @@ unsafe impl<R: RbHandle> crate::traits::RawProducer for Prod<R> {
     }
 }
 
-impl<R: RbHandle> Consumer for Cons<R> {}
+impl<R: RbHandle> Cons<R> {
+    // An active consumer owns both read cursors, including any abandoned claim.
+    fn recover_read_index(&mut self) -> usize {
+        let rb = self.rb();
+        let claimed = rb.read_claimed_index();
+        if claimed != rb.read_released_index() {
+            unsafe { rb.set_read_released(claimed) };
+            rb.notify_read();
+        }
+        claimed
+    }
+}
+
+impl<R: RbHandle> Consumer for Cons<R> {
+    fn try_pop(&mut self) -> Option<Self::Item> {
+        if !self.active {
+            return None;
+        }
+        let read = self.recover_read_index();
+        let rb = self.rb();
+        if read == rb.write_index() {
+            return None;
+        }
+        let next = next_index(read, rb.capacity());
+        // The producer has published this slot and cannot reuse it until release.
+        unsafe {
+            let item = rb.slot_mut(read).assume_init_read();
+            rb.set_read_index(next);
+            Some(item)
+        }
+    }
+}
 
 unsafe impl<R: RbHandle> crate::traits::RawConsumer for Cons<R> {
     unsafe fn prepare_read(&mut self) {
         if self.active {
-            let claimed = self.rb().read_claimed_index();
-            if claimed != self.rb().read_released_index() {
-                unsafe { self.rb().set_read_released(claimed) };
-                self.rb().notify_read();
-            }
+            self.recover_read_index();
         }
     }
 

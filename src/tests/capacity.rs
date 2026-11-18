@@ -47,6 +47,20 @@ fn maximum_capacity_direct() {
 }
 
 #[test]
+fn maximum_capacity_direct_single_item_wrap() {
+    for start in STARTS {
+        let rb = empty_at(start);
+        let (mut prod, mut cons) = (crate::DirectProd::new(&*rb), crate::DirectCons::new(&*rb));
+        assert_eq!(prod.try_push(()), Ok(()));
+        let next = if start + 1 == MODULUS { 0 } else { start + 1 };
+        assert_eq!(prod.write_index(), next);
+        assert_eq!(cons.try_pop(), Some(()));
+        assert_eq!(cons.read_released_index(), next);
+        assert_eq!(cons.try_pop(), None);
+    }
+}
+
+#[test]
 fn maximum_capacity_cached() {
     for start in STARTS {
         let mut rb = empty_at(start);

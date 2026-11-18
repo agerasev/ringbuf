@@ -125,7 +125,19 @@ pub unsafe trait RawConsumer: RawObserver {
 /// run user code. Notifications occur separately after ownership is consistent.
 /// A mutable borrow of a ring buffer grants both roles exclusively, including
 /// when a forgotten borrowed endpoint has left its ownership flag set.
+/// For valid cursors, `slot_mut` must refer to the first slot of the corresponding
+/// one-item range in `unsafe_slices_mut`.
 pub unsafe trait RawRingBuffer: RawProducer + RawConsumer {
+    /// Access one slot by its logical cursor.
+    ///
+    /// # Safety
+    /// The cursor must be below twice the capacity. The caller must exclusively
+    /// own the slot for the entire borrow, as for [`RawObserver::unsafe_slices_mut`].
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn slot_mut(&self, index: usize) -> &mut MaybeUninit<Self::Item> {
+        unsafe { self.unsafe_slices_mut(index, index + 1).0.get_unchecked_mut(0) }
+    }
+
     /// Tell whether read end of the ring buffer is held by consumer or not.
     ///
     /// Returns old value.

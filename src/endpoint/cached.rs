@@ -187,7 +187,7 @@ impl<R: RbHandle> Producer for CachedProd<R> {
         let write = self.write.get();
         // The cached read index only underestimates the available space.
         unsafe {
-            self.unsafe_slices_mut(write, write + 1).0.get_unchecked_mut(0).write(elem);
+            self.rb().slot_mut(write).write(elem);
             self.advance_write_index(1);
         }
         Ok(())
@@ -220,7 +220,7 @@ impl<R: RbHandle> Consumer for CachedCons<R> {
         }
         let read = self.read.get();
         // Move the item out before publishing the slot for reuse.
-        let item = unsafe { self.unsafe_slices(read, read + 1).0.get_unchecked(0).assume_init_read() };
+        let item = unsafe { self.rb().slot_mut(read).assume_init_read() };
         unsafe { self.advance_read_index(1) };
         Some(item)
     }

@@ -1,4 +1,4 @@
-use ringbuf::{ArrayRb, endpoint::Endpoint, traits::*};
+use ringbuf::{ArrayRb, DirectCons, DirectProd, endpoint::Endpoint, traits::*};
 use std::{
     cell::RefCell,
     mem,
@@ -96,6 +96,32 @@ fn forgotten_borrowed_reads_leak_only_the_claim_and_resume_safely() {
         drop(c.try_pop());
     }
     assert_eq!(*drops.borrow(), [0, 3, 4]); // 1 and 2 deliberately leaked
+}
+
+#[test]
+fn direct_single_item_operations_respect_claims_across_wraparound() {
+    let rb = ArrayRb::<i32, 3>::default();
+    let (mut p, mut c) = (DirectProd::new(&rb), DirectCons::new(&rb));
+
+    for i in 0..5 {
+        p.try_push(i).unwrap();
+        assert_eq!(c.try_pop(), Some(i));
+    }
+    // The claim starts at the last logical cursor and spans both physical slices.
+    p.try_push(10).unwrap();
+    p.try_push(11).unwrap();
+    let mut d = c.defer();
+    assert_eq!(d.try_pop(), Some(10));
+    p.try_push(12).unwrap();
+    assert_eq!(p.try_push(13), Err(13));
+    mem::forget(d);
+    assert_eq!(c.try_pop(), Some(12));
+    assert_eq!(p.vacant_len(), 3);
+
+    p.try_push(20).unwrap();
+    mem::forget(c.defer());
+    assert_eq!(c.try_pop(), None);
+    assert_eq!(p.vacant_len(), 3);
 }
 
 #[test]

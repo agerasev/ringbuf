@@ -85,6 +85,11 @@ unsafe impl<D: DelegateRingBuffer> crate::traits::RawRingBuffer for D
 where
     D::Base: RingBuffer,
 {
+    #[inline]
+    unsafe fn slot_mut(&self, index: usize) -> &mut core::mem::MaybeUninit<Self::Item> {
+        unsafe { self.base().slot_mut(index) }
+    }
+
     fn tracking_enabled(&self) -> bool {
         self.base().tracking_enabled()
     }

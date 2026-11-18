@@ -1,7 +1,7 @@
 #![cfg(feature = "alloc")]
 use ringbuf::{
     Rb, SharedRb,
-    endpoint::{self, CachedCons, CachedProd, DirectCons},
+    endpoint::{self, CachedCons, CachedProd, DirectCons, DirectProd},
     indices::*,
     markers::*,
     rb::RbHandle,
@@ -36,6 +36,19 @@ fn failed_pair_acquisition_rolls_back_only_its_own_rights() {
     drop((p, c));
     assert!(!rb.read_is_held());
     assert!(!rb.write_is_held());
+}
+
+#[test]
+fn closed_direct_endpoints_cannot_use_reacquired_slots() {
+    let rb = SharedRb::<Array<i32, 1>>::default();
+    let (mut old_p, mut old_c) = (DirectProd::new(&rb), DirectCons::new(&rb));
+    old_p.close();
+    old_c.close();
+    let (mut p, mut c) = (DirectProd::new(&rb), DirectCons::new(&rb));
+    assert_eq!(old_p.try_push(1), Err(1));
+    p.try_push(2).unwrap();
+    assert_eq!(old_c.try_pop(), None);
+    assert_eq!(c.try_pop(), Some(2));
 }
 
 #[derive(Clone)]

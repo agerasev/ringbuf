@@ -183,6 +183,20 @@ unsafe impl<S: Storage + ?Sized, I: Indices, M: Markers> crate::traits::RawConsu
 impl<S: Storage + ?Sized, I: Indices, M: Markers> RingBuffer for Rb<S, I, M> {}
 
 unsafe impl<S: Storage + ?Sized, I: Indices, M: Markers> crate::traits::RawRingBuffer for Rb<S, I, M> {
+    #[inline]
+    unsafe fn slot_mut(&self, index: usize) -> &mut MaybeUninit<S::Item> {
+        let capacity = self.capacity().get();
+        let slot = if capacity.is_power_of_two() {
+            index & (capacity - 1)
+        } else if index < capacity {
+            index
+        } else {
+            index - capacity
+        };
+        // Both laps of the cursor address the same allocation.
+        unsafe { &mut *self.storage.as_mut_ptr().add(slot) }
+    }
+
     fn tracking_enabled(&self) -> bool {
         M::TRACKED
     }
