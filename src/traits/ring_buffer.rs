@@ -6,6 +6,11 @@ use super::{
 
 /// An abstract ring buffer that exclusively owns its data.
 pub trait RingBuffer: Observer + Consumer + Producer + crate::traits::RawRingBuffer {
+    /// Borrow this buffer through the exclusive endpoint adapter.
+    fn as_exclusive(&mut self) -> crate::rb::Exclusive<&mut Self> {
+        crate::rb::Exclusive::new(self)
+    }
+
     /// Pushes an item to the ring buffer overwriting the least recent item if the buffer is full.
     ///
     /// Returns overwritten item if overwriting took place.
@@ -80,6 +85,16 @@ unsafe impl<D: DelegateRingBuffer> crate::traits::RawRingBuffer for D
 where
     D::Base: RingBuffer,
 {
+    fn tracking_enabled(&self) -> bool {
+        self.base().tracking_enabled()
+    }
+    fn notify_read(&self) {
+        self.base().notify_read()
+    }
+    fn notify_write(&self) {
+        self.base().notify_write()
+    }
+
     unsafe fn set_read_claimed(&self, value: usize) {
         unsafe { self.base().set_read_claimed(value) };
     }

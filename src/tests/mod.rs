@@ -5,6 +5,7 @@ use crate::SharedRb as Rb;
 
 mod access;
 mod basic;
+mod caching;
 mod capacity;
 #[cfg(feature = "alloc")]
 mod drop;
@@ -26,3 +27,7 @@ mod slice;
 mod unsized_;
 #[cfg(feature = "alloc")]
 mod zero_sized;
+
+mod raw;
+
+mod ownership;

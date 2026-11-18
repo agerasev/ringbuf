@@ -1,7 +1,7 @@
 # Experimental 0.6 migration
 
 This branch is an implementation experiment, not a release or a claim of a
-completed concurrency audit. Package versions remain unchanged for now.
+completed concurrency audit. The workspace uses the coordinated package versions from `master`.
 
 ## Types and naming
 
@@ -43,8 +43,11 @@ three cursors. `with_markers` changes policy while owning the RB exclusively.
 Default owned splitting uses the standard `Arc` allocation behavior. To choose a
 handle, wrap the RB yourself and call `endpoint::try_split(handle)`; `Rc` and
 `Arc` implement `RbHandle`, and downstream owning handles can implement its
-public unsafe contract. Borrowed splitting allocates nothing. `RbHandle` describes
-the lifetime of the RB; `Storage` describes its item allocation.
+public unsafe contract by implementing `rb()` directly. The accessor must
+always return the same buffer and must not unwind. Borrowed splitting allocates
+nothing. Individual endpoints also accept an owned buffer or an exclusive
+borrow. With a non-cloneable handle, use `into_deferred()` for batching and
+`into_inner()` to recover the immediate endpoint.
 
 Checked endpoint constructors offer `try_new` and return `(AcquireError, handle)`
 on failure. `try_split` rolls back rights acquired by a failed pair acquisition.
@@ -130,9 +133,9 @@ larger than capacity immediately. A zero count succeeds immediately.
 Streaming `push_all`/`pop_all` may exceed capacity and return either the completed
 count or `TransferError { completed, reason }`. The old `*_exact` spelling is a
 compatibility forwarder to streaming behavior. Iterator transfers report progress;
-blocking producers accept a caller-owned `Peekable` to retain unsent values.
-Async futures expose their progress for cancellation; an iterator can be retrieved
-from its future after manual polling as well.
+both waiting adapters borrow a caller-owned `Peekable` to retain unsent values
+after closure or cancellation. Pass `&mut iter` to `push_iter_all` after
+constructing `iter` with `.peekable()`. Async futures also expose the completed count.
 
 `async_transfer` never removes an item merely to hold it while awaiting destination
 space. Cancellation leaves undelivered items in the source. With `None`, source

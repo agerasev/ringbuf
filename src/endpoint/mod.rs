@@ -21,9 +21,12 @@ pub enum AcquireError {
 
 /// Acquire both endpoints through an arbitrary stable handle.
 /// On failure any rights acquired by this call are released.
-pub fn try_split<R: crate::rb::RbHandle>(rb: R) -> Result<(CachedProd<R>, CachedCons<R>), (AcquireError, R)> {
+pub fn try_split<R: crate::rb::RbHandle + Clone>(rb: R) -> Result<(CachedProd<R>, CachedCons<R>), (AcquireError, R)> {
     let other = rb.clone();
-    let prod = direct::Prod::try_new(other).map_err(|(err, _)| (err, rb.clone()))?;
+    let prod = match direct::Prod::try_new(other) {
+        Ok(prod) => prod,
+        Err((err, _)) => return Err((err, rb)),
+    };
     match direct::Cons::try_new(rb) {
         Ok(cons) => Ok((CachedProd::from_direct(prod), CachedCons::from_direct(cons))),
         Err(err) => {
@@ -37,7 +40,7 @@ pub fn try_split<R: crate::rb::RbHandle>(rb: R) -> Result<(CachedProd<R>, Cached
 /// # Safety
 /// There must be no active endpoints or data views for this RB. All clones of
 /// the handle must be unable to acquire endpoints without ownership checks.
-pub unsafe fn split_unchecked<R: crate::rb::RbHandle>(rb: R) -> (CachedProd<R>, CachedCons<R>) {
+pub unsafe fn split_unchecked<R: crate::rb::RbHandle + Clone>(rb: R) -> (CachedProd<R>, CachedCons<R>) {
     let other = rb.clone();
     unsafe {
         (

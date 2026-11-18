@@ -1,7 +1,10 @@
 mod cons;
 mod prod;
 
-use crate::rb::BlockingRbHandle;
+use crate::{
+    rb::BlockingRbHandle,
+    sync::{Semaphore, TimeoutIter},
+};
 use core::time::Duration;
 use ringbuf::{
     Obs,
@@ -10,7 +13,6 @@ use ringbuf::{
 };
 
 pub struct BlockingEndpoint<R: BlockingRbHandle, const P: bool, const C: bool> {
-    pub(crate) rb: R,
     pub(crate) base: Cached<R, P, C>,
     pub(crate) timeout: Option<Duration>,
     #[cfg(feature = "std")]
@@ -20,7 +22,6 @@ pub struct BlockingEndpoint<R: BlockingRbHandle, const P: bool, const C: bool> {
 impl<R: BlockingRbHandle, const P: bool, const C: bool> BlockingEndpoint<R, P, C> {
     pub fn new(rb: R) -> Self {
         Self {
-            rb: rb.clone(),
             base: Cached::new(rb),
             timeout: None,
             #[cfg(feature = "std")]
@@ -30,7 +31,6 @@ impl<R: BlockingRbHandle, const P: bool, const C: bool> BlockingEndpoint<R, P, C
 
     pub fn from_cached(base: Cached<R, P, C>) -> Self {
         Self {
-            rb: base.rb_handle().clone(),
             base,
             timeout: None,
             #[cfg(feature = "std")]
@@ -56,7 +56,21 @@ impl<R: BlockingRbHandle, const P: bool, const C: bool> BlockingEndpoint<R, P, C
         }
         self.timeout
     }
-    pub fn observe(&self) -> Obs<R> {
+    fn timeouts(&self) -> TimeoutIter<<R::Semaphore as Semaphore>::Instant> {
+        TimeoutIter::new(self.remaining_timeout())
+    }
+
+    // Recheck readiness after every notification, including a stale one.
+    fn wait_next(&self, timeouts: &mut TimeoutIter<<R::Semaphore as Semaphore>::Instant>) -> bool {
+        let markers = self.rb().markers();
+        let semaphore = if P { &markers.read } else { &markers.write };
+        timeouts.next().is_some_and(|timeout| semaphore.take(timeout))
+    }
+
+    pub fn observe(&self) -> Obs<R>
+    where
+        R: Clone,
+    {
         self.base().observe()
     }
 }
@@ -72,7 +86,7 @@ impl<R: BlockingRbHandle, const P: bool, const C: bool> Delegate for BlockingEnd
 unsafe impl<R: BlockingRbHandle, const P: bool, const C: bool> Endpoint for BlockingEndpoint<R, P, C> {
     type Handle = R;
     fn rb_handle(&self) -> &Self::Handle {
-        &self.rb
+        self.base.rb_handle()
     }
     fn into_rb_handle(self) -> Self::Handle {
         self.base.into_rb_handle()
@@ -96,7 +110,10 @@ pub use cons::*;
 pub use prod::*;
 
 impl<R: BlockingRbHandle> BlockingEndpoint<R, true, false> {
-    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredProd<&mut ringbuf::endpoint::cached::Cached<R, true, false>> {
+    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredProd<&mut ringbuf::endpoint::cached::Cached<R, true, false>>
+    where
+        R: Clone,
+    {
         self.base.defer()
     }
     pub fn into_deferred(self) -> ringbuf::endpoint::DeferredProd<ringbuf::endpoint::cached::Cached<R, true, false>> {
@@ -105,7 +122,10 @@ impl<R: BlockingRbHandle> BlockingEndpoint<R, true, false> {
 }
 
 impl<R: BlockingRbHandle> BlockingEndpoint<R, false, true> {
-    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredCons<&mut ringbuf::endpoint::cached::Cached<R, false, true>> {
+    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredCons<&mut ringbuf::endpoint::cached::Cached<R, false, true>>
+    where
+        R: Clone,
+    {
         self.base.defer()
     }
     pub fn into_deferred(self) -> ringbuf::endpoint::DeferredCons<ringbuf::endpoint::cached::Cached<R, false, true>> {

@@ -10,7 +10,8 @@ use core::mem::MaybeUninit;
 /// # Safety
 /// All observer methods and overrides used by safe operations must describe the
 /// actual storage and endpoint bounds. Slices must refer to that stable storage,
-/// respect wrapping, and have exactly the requested length. Shared data views
+/// respect wrapping, and have exactly the requested length. A nonempty range
+/// must have a nonempty first slice. Shared data views
 /// require exclusive endpoint ownership or an exclusive borrow of the RB.
 /// Capacity/cursor accessors and raw slice operations must not unwind for valid
 /// ranges. They can be called between moving a value and publishing its removal.
@@ -19,6 +20,8 @@ pub unsafe trait RawObserver: Observer {
     ///
     /// # Safety
     ///
+    /// The caller must own the relevant slots for the entire borrow. The forward
+    /// modular distance from start to end must be at most capacity.
     /// Slice must not overlap with any mutable slice existing at the same time.
     ///
     /// Non-`Sync` items must not be accessed from multiple threads at the same time.
@@ -28,7 +31,8 @@ pub unsafe trait RawObserver: Observer {
     ///
     /// # Safety
     ///
-    /// There must not exist overlapping slices at the same time.
+    /// The same bounds and ownership requirements as [`Self::unsafe_slices`] apply.
+    /// No overlapping references may be accessed during the borrow.
     #[allow(clippy::mut_from_ref)]
     unsafe fn unsafe_slices_mut(&self, start: usize, end: usize) -> (&mut [MaybeUninit<Self::Item>], &mut [MaybeUninit<Self::Item>]);
 }
@@ -46,13 +50,12 @@ pub unsafe trait RawProducer: RawObserver {
     /// Caller has exclusive producer access and no active deferred producer.
     unsafe fn prepare_write(&mut self) {}
 
-    /// Set read index.
+    /// Publish the new write index.
     ///
     /// # Safety
-    ///
-    /// Index must go only forward, never backward. It is recommended to use [`Self::advance_write_index`] instead.
-    ///
-    /// All slots with index less than `value` must be initialized until write index, all slots with index equal or greater - must be uninitialized.
+    /// The caller must own the producer. Advance only over newly initialized
+    /// slots, ending all mutable access to them before publication. The new
+    /// index must be below twice the capacity.
     unsafe fn set_write_index(&self, value: usize);
 
     /// Moves `write` pointer by `count` places forward.
@@ -75,13 +78,12 @@ pub unsafe trait RawProducer: RawObserver {
 /// before returning or unwinding. Safe Consumer overrides must honor their
 /// documented range, initialization, and transfer postconditions as well.
 pub unsafe trait RawConsumer: RawObserver {
-    /// Set read index.
+    /// Publish the new read index.
     ///
     /// # Safety
-    ///
-    /// Index must go only forward, never backward. It is recommended to use [`Self::advance_read_index`] instead.
-    ///
-    /// All slots with index less than `value` must be uninitialized until write index, all slots with index equal or greater - must be initialized.
+    /// The caller must own the consumer. Advance only over items already moved
+    /// out or destroyed, ending all access to their slots before release.
+    /// The new index must be below twice the capacity.
     unsafe fn set_read_index(&self, value: usize);
 
     /// Moves `read` pointer by `count` places forward.
@@ -121,6 +123,8 @@ pub unsafe trait RawConsumer: RawObserver {
 /// Ownership flags must prevent duplicate endpoint acquisition, unless tracking
 /// is disabled. Claim/release setters are bookkeeping only and must not panic or
 /// run user code. Notifications occur separately after ownership is consistent.
+/// A mutable borrow of a ring buffer grants both roles exclusively, including
+/// when a forgotten borrowed endpoint has left its ownership flag set.
 pub unsafe trait RawRingBuffer: RawProducer + RawConsumer {
     /// Tell whether read end of the ring buffer is held by consumer or not.
     ///

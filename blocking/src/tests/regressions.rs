@@ -157,3 +157,83 @@ fn bounded_collection_and_timed_out_iterator_preserve_values() {
     assert_eq!(output, [0]);
     assert_eq!(c.try_pop(), Some(1));
 }
+
+#[test]
+fn wait_results_distinguish_thresholds_timeout_and_closure() {
+    let (mut prod, mut cons) = BlockingHeapRb::<u8>::new(2).split();
+    prod.set_timeout(NO_WAIT);
+    cons.set_timeout(NO_WAIT);
+    prod.try_push(7).unwrap();
+    let too_large = Err(WaitError::TooLarge { requested: 3, capacity: 2 });
+    assert_eq!(prod.wait_vacant(3), too_large);
+    assert_eq!(cons.wait_occupied(3), too_large);
+    assert_eq!(prod.wait_vacant(0), Ok(()));
+    assert_eq!(cons.wait_occupied(0), Ok(()));
+    assert_eq!(prod.wait_vacant(1), Ok(()));
+    assert_eq!(cons.wait_occupied(1), Ok(()));
+    assert_eq!(prod.wait_vacant(2), Err(WaitError::TimedOut));
+    assert_eq!(cons.wait_occupied(2), Err(WaitError::TimedOut));
+
+    drop(prod);
+    assert_eq!(cons.wait_occupied(3), too_large);
+    assert_eq!(cons.wait_occupied(0), Ok(()));
+    assert_eq!(cons.wait_occupied(1), Ok(()));
+    assert_eq!(cons.wait_occupied(2), Err(WaitError::Closed));
+    assert_eq!(cons.try_pop(), Some(7));
+
+    let (mut prod, cons) = BlockingHeapRb::<u8>::new(2).split();
+    prod.set_timeout(NO_WAIT);
+    drop(cons);
+    assert_eq!(prod.wait_vacant(3), too_large);
+    assert_eq!(prod.wait_vacant(0), Ok(()));
+    assert_eq!(prod.wait_vacant(1), Err(WaitError::Closed));
+}
+
+#[test]
+fn fallible_heap_construction_reports_capacity_errors() {
+    assert!(matches!(BlockingHeapRb::<u8>::try_new(0), Err(ringbuf::CreateError::Capacity(_))));
+    assert_eq!(BlockingHeapRb::<u8>::try_new(3).unwrap().capacity().get(), 3);
+}
+
+#[test]
+fn exclusive_accepts_owned_and_borrowed_buffers() {
+    use ringbuf::rb::Exclusive;
+    let mut exclusive = Exclusive::new(BlockingHeapRb::<u8>::new(1));
+    exclusive.try_push(7).unwrap();
+    assert_eq!(exclusive.rb_mut().push_overwrite(8), Some(7));
+    let mut rb = exclusive.into_inner();
+    let mut exclusive = Exclusive::new(&mut rb);
+    assert_eq!(exclusive.try_pop(), Some(8));
+    exclusive.into_inner().try_push(9).unwrap();
+    assert_eq!(rb.try_pop(), Some(9));
+}
+
+#[test]
+fn replacing_base_changes_the_handle_used_by_the_endpoint() {
+    use ringbuf::{Arc, endpoint::Endpoint};
+    let (mut first, _first_reader) = BlockingHeapRb::<u8>::new(1).split();
+    let (mut second, mut second_reader) = BlockingHeapRb::<u8>::new(2).split();
+    let second_buffer = second.rb_handle().clone();
+    core::mem::swap(first.base_mut(), second.base_mut());
+    assert!(Arc::ptr_eq(first.rb_handle(), &second_buffer));
+    first.push(7).unwrap();
+    assert_eq!(second_reader.try_pop(), Some(7));
+    assert!(Arc::ptr_eq(&first.into_rb_handle(), &second_buffer));
+}
+
+#[test]
+fn delegated_counts_distinguish_queued_and_retained_items() {
+    use ringbuf::endpoint::Endpoint;
+    let (mut producer, mut consumer) = BlockingHeapRb::<u8>::new(3).split();
+    producer.push_slice(&[1, 2]);
+    let mut batch = consumer.defer();
+    assert_eq!((producer.queued_len(), producer.retained_len()), (0, 2));
+    assert_eq!(producer.queued_len(), producer.rb().queued_len());
+    assert_eq!(batch.try_pop(), Some(1));
+    batch.commit();
+    assert_eq!((producer.queued_len(), producer.retained_len()), (0, 1));
+    core::mem::forget(batch);
+    assert_eq!((consumer.queued_len(), consumer.retained_len()), (0, 1));
+    assert_eq!(consumer.try_pop(), None);
+    assert_eq!(producer.retained_len(), 0);
+}

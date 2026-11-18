@@ -66,7 +66,10 @@ impl<R: RbHandle, const P: bool, const C: bool> Cached<R, P, C> {
     }
 
     /// Get ring buffer observer.
-    pub fn observe(&self) -> Obs<R> {
+    pub fn observe(&self) -> Obs<R>
+    where
+        R: Clone,
+    {
         self.base.observe()
     }
 
@@ -225,10 +228,12 @@ impl<R: RbHandle> Consumer for CachedCons<R> {
 
 unsafe impl<R: RbHandle> crate::traits::RawConsumer for CachedCons<R> {
     unsafe fn prepare_read(&mut self) {
-        if self.refresh.replace(false) {
+        if self.refresh.get() {
+            // Releasing an abandoned claim may wake user code that unwinds.
             unsafe { self.base.prepare_read() };
             self.read.set(self.base.read_index());
             self.write.set(self.base.write_index());
+            self.refresh.set(false);
         }
     }
 
@@ -256,7 +261,10 @@ impl<R: RbHandle> Cached<R, true, false> {
         unsafe { super::Deferred::from_endpoint(self) }
     }
     /// Temporarily defer this endpoint. Drop commits; forgetting may leak items.
-    pub fn defer(&mut self) -> super::DeferredProd<&mut Self> {
+    pub fn defer(&mut self) -> super::DeferredProd<&mut Self>
+    where
+        R: Clone,
+    {
         assert!(self.is_active(), "endpoint is closed");
         self.refresh.set(true);
         unsafe { super::Deferred::from_endpoint(self) }
@@ -271,7 +279,10 @@ impl<R: RbHandle> Cached<R, false, true> {
         unsafe { super::Deferred::from_endpoint(self) }
     }
     /// Temporarily defer this endpoint. Drop commits; forgetting may leak items.
-    pub fn defer(&mut self) -> super::DeferredCons<&mut Self> {
+    pub fn defer(&mut self) -> super::DeferredCons<&mut Self>
+    where
+        R: Clone,
+    {
         assert!(self.is_active(), "endpoint is closed");
         self.refresh.set(true);
         unsafe { super::Deferred::from_endpoint(self) }

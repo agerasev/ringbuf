@@ -75,7 +75,6 @@ fn skip_drop() {
 /// remain initialized and the buffer can still be used after unwinding.
 #[cfg(feature = "std")]
 #[test]
-#[allow(deprecated)]
 fn skip_panicking_drop() {
     use core::cell::Cell;
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -124,8 +123,8 @@ fn skip_panicking_drop() {
     for clear in [false, true] {
         for offset in [0, CAP - 1] {
             for panic_at in 0..if clear { CAP } else { CAP - 1 } {
-                // Exercise the owner, a split consumer, and a frozen consumer.
-                for mode in 0..3 {
+                // Exercise the owner, a split consumer, a direct consumer, and a deferred consumer.
+                for mode in 0..4 {
                     let mut rb = Rb::<Array<Boom, CAP>>::default();
                     for _ in 0..offset {
                         rb.try_push(Boom(CAP)).ok().unwrap();
@@ -136,14 +135,15 @@ fn skip_panicking_drop() {
                         rb.try_push(Boom(id)).ok().unwrap();
                     }
                     match mode {
-                        0 => check(&mut rb, clear, panic_at),
+                        0 => check(&mut rb.as_exclusive(), clear, panic_at),
                         1 => {
                             let (_prod, mut cons) = rb.split_ref();
                             check(&mut cons, clear, panic_at);
                         }
+                        2 => check(&mut crate::DirectCons::new(&rb), clear, panic_at),
                         _ => {
-                            let (_prod, cons) = rb.split_ref();
-                            check(&mut cons.freeze(), clear, panic_at);
+                            let (_, cons) = rb.split_ref();
+                            check(&mut cons.into_deferred(), clear, panic_at);
                         }
                     }
                     rb.try_push(Boom(CAP)).ok().unwrap();

@@ -40,13 +40,11 @@ fn failed_pair_acquisition_rolls_back_only_its_own_rights() {
 
 #[derive(Clone)]
 struct Handle(Rc<SharedRb<Array<i32, 2>>>);
-impl AsRef<SharedRb<Array<i32, 2>>> for Handle {
-    fn as_ref(&self) -> &SharedRb<Array<i32, 2>> {
-        &self.0
-    }
-}
 unsafe impl RbHandle for Handle {
     type Rb = SharedRb<Array<i32, 2>>;
+    fn rb(&self) -> &SharedRb<Array<i32, 2>> {
+        &self.0
+    }
 }
 
 #[test]

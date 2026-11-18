@@ -1,5 +1,5 @@
 use super::{BlockingEndpoint, TransferError, WaitError};
-use crate::{rb::BlockingRbHandle, sync::Semaphore};
+use crate::rb::BlockingRbHandle;
 use core::time::Duration;
 #[cfg(feature = "std")]
 use ringbuf::traits::Delegate;
@@ -11,12 +11,6 @@ pub type BlockingCons<R> = BlockingEndpoint<R, false, true>;
 
 unsafe impl<R: BlockingRbHandle> DelegateObserver for BlockingCons<R> {}
 unsafe impl<R: BlockingRbHandle> DelegateConsumer for BlockingCons<R> {}
-
-macro_rules! wait_iter {
-    ($self:expr) => {
-        $self.rb.rb().markers().write.take_iter($self.remaining_timeout()).reset()
-    };
-}
 
 impl<R: BlockingRbHandle> BlockingCons<R> {
     pub fn is_closed(&self) -> bool {
@@ -41,7 +35,8 @@ impl<R: BlockingRbHandle> BlockingCons<R> {
         if count == 0 {
             return Ok(());
         }
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             // Observe closure before checking the data so a final write
             // followed by close cannot be mistaken for an empty buffer.
             let closed = self.is_closed();
@@ -51,18 +46,25 @@ impl<R: BlockingRbHandle> BlockingCons<R> {
             if closed {
                 return Err(WaitError::Closed);
             }
+            if !self.wait_next(&mut timeouts) {
+                break;
+            }
         }
         Err(WaitError::TimedOut)
     }
 
     pub fn pop(&mut self) -> Result<<Self as Observer>::Item, WaitError> {
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             let closed = self.is_closed();
             if let Some(item) = self.base.try_pop() {
                 return Ok(item);
             }
             if closed {
                 return Err(WaitError::Closed);
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err(WaitError::TimedOut)
@@ -84,7 +86,8 @@ where
             return Ok(0);
         }
         let mut count = 0;
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             let closed = self.is_closed();
             let n = self.base.pop_slice(slice);
             slice = &mut slice[n..];
@@ -97,6 +100,9 @@ where
                     completed: count,
                     reason: WaitError::Closed,
                 });
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err(TransferError {
@@ -119,7 +125,8 @@ where
         if buf.is_empty() {
             return Ok(0);
         }
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             // If closure is observed, the following read sees the final data.
             let closed = self.is_closed();
             let n = self.base.pop_slice(buf);
@@ -128,6 +135,9 @@ where
             }
             if closed {
                 return Ok(0);
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err(io::ErrorKind::TimedOut.into())
@@ -164,7 +174,8 @@ impl<R: BlockingRbHandle> BlockingCons<R> {
     ) -> Result<usize, ringbuf::error::CollectError> {
         use ringbuf::error::CollectError;
         let mut count = 0;
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             let closed = self.is_closed();
             loop {
                 if count == limit {
@@ -184,6 +195,9 @@ impl<R: BlockingRbHandle> BlockingCons<R> {
             }
             if closed {
                 return Ok(count);
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err(CollectError::Wait(TransferError {

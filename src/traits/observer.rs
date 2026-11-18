@@ -117,6 +117,13 @@ where
         self.base().read_claimed_index()
     }
 
+    fn retained_len(&self) -> usize {
+        self.base().retained_len()
+    }
+    fn queued_len(&self) -> usize {
+        self.base().queued_len()
+    }
+
     #[inline]
     fn occupied_len(&self) -> usize {
         self.base().occupied_len()

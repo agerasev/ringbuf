@@ -51,13 +51,12 @@ pub trait AsyncProducer: ringbuf::traits::Presence + Producer {
     ///
     /// # Cancel safety
     ///
-    /// If future is cancelled then remaining items are left in iterator.
-    /// You can get the iterator by using [`PushIterFuture::inner`], [`PushIterFuture::inner_mut`] and [`PushIterFuture::into_inner`].
-    /// *Note that the iterator is [`Peekable`].*
-    fn push_iter_all<I: Iterator<Item = Self::Item>>(&mut self, iter: I) -> PushIterFuture<'_, Self, I> {
+    /// The caller owns the lookahead slot. Unsent items remain in the iterator
+    /// after closure or cancellation, including an item already peeked.
+    fn push_iter_all<'a, I: Iterator<Item = Self::Item>>(&'a mut self, iter: &'a mut Peekable<I>) -> PushIterFuture<'a, Self, I> {
         PushIterFuture {
             owner: self,
-            iter: Some(iter.peekable()),
+            iter,
             count: 0,
             done: false,
         }
@@ -255,7 +254,7 @@ where
 #[must_use = "futures do nothing unless you `.await` or poll them"]
 pub struct PushIterFuture<'a, A: AsyncProducer + ?Sized, I: Iterator<Item = A::Item>> {
     owner: &'a mut A,
-    iter: Option<Peekable<I>>,
+    iter: &'a mut Peekable<I>,
     count: usize,
     done: bool,
 }
@@ -268,53 +267,47 @@ impl<A: AsyncProducer, I: Iterator<Item = A::Item>> FusedFuture for PushIterFutu
 impl<A: AsyncProducer, I: Iterator<Item = A::Item>> Future for PushIterFuture<'_, A, I> {
     type Output = Result<usize, TransferError>;
 
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        if self.done {
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        if this.done {
             return Poll::Pending;
         }
-        let mut waker_registered = false;
-        loop {
-            let mut iter = self.iter.take().unwrap();
-            if iter.peek().is_none() {
-                self.iter = Some(iter);
-                self.done = true;
-                break Poll::Ready(Ok(self.count));
+        for pass in 0..2 {
+            if this.iter.peek().is_none() {
+                this.done = true;
+                return Poll::Ready(Ok(this.count));
             }
-            if self.owner.is_closed() {
-                self.iter = Some(iter);
-                self.done = true;
-                break Poll::Ready(Err(TransferError {
-                    completed: self.count,
+            if this.owner.is_closed() {
+                this.done = true;
+                return Poll::Ready(Err(TransferError {
+                    completed: this.count,
                     reason: WaitError::Closed,
                 }));
             }
-            self.count += self.owner.push_iter(&mut iter);
-            if iter.peek().is_none() {
-                self.iter = Some(iter);
-                self.done = true;
-                break Poll::Ready(Ok(self.count));
+            this.count += this.owner.push_iter(&mut *this.iter);
+            if this.iter.peek().is_none() {
+                this.done = true;
+                return Poll::Ready(Ok(this.count));
             }
-            self.iter.replace(iter);
-            if waker_registered {
-                break Poll::Pending;
+            if pass == 0 {
+                this.owner.register_waker(cx.waker());
             }
-            self.owner.register_waker(cx.waker());
-            waker_registered = true;
         }
+        Poll::Pending
     }
 }
-impl<A: AsyncProducer, I: Iterator<Item = A::Item>> PushIterFuture<'_, A, I> {
+impl<'a, A: AsyncProducer, I: Iterator<Item = A::Item>> PushIterFuture<'a, A, I> {
     pub fn count(&self) -> usize {
         self.count
     }
     pub fn inner(&self) -> &Peekable<I> {
-        self.iter.as_ref().unwrap()
+        self.iter
     }
     pub fn inner_mut(&mut self) -> &mut Peekable<I> {
-        self.iter.as_mut().unwrap()
+        self.iter
     }
-    pub fn into_inner(self) -> Peekable<I> {
-        self.iter.unwrap()
+    pub fn into_inner(self) -> &'a mut Peekable<I> {
+        self.iter
     }
 }
 

@@ -33,7 +33,10 @@ impl<R: AsyncRbHandle, const P: bool, const C: bool> AsyncEndpoint<R, P, C> {
     pub fn try_new(rb: R) -> Result<Self, (ringbuf::endpoint::AcquireError, R)> {
         Direct::try_new(rb).map(|base| Self { base, stream_done: false })
     }
-    pub fn observe(&self) -> Obs<R> {
+    pub fn observe(&self) -> Obs<R>
+    where
+        R: Clone,
+    {
         self.base().observe()
     }
 }
@@ -74,7 +77,10 @@ impl<R: AsyncRbHandle, const P: bool, const C: bool> AsMut<Self> for AsyncEndpoi
 }
 
 impl<R: AsyncRbHandle> AsyncEndpoint<R, true, false> {
-    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredProd<&mut ringbuf::endpoint::direct::Direct<R, true, false>> {
+    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredProd<&mut ringbuf::endpoint::direct::Direct<R, true, false>>
+    where
+        R: Clone,
+    {
         self.base.defer()
     }
     pub fn into_deferred(self) -> ringbuf::endpoint::DeferredProd<ringbuf::endpoint::direct::Direct<R, true, false>> {
@@ -83,7 +89,10 @@ impl<R: AsyncRbHandle> AsyncEndpoint<R, true, false> {
 }
 
 impl<R: AsyncRbHandle> AsyncEndpoint<R, false, true> {
-    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredCons<&mut ringbuf::endpoint::direct::Direct<R, false, true>> {
+    pub fn defer(&mut self) -> ringbuf::endpoint::DeferredCons<&mut ringbuf::endpoint::direct::Direct<R, false, true>>
+    where
+        R: Clone,
+    {
         self.base.defer()
     }
     pub fn into_deferred(self) -> ringbuf::endpoint::DeferredCons<ringbuf::endpoint::direct::Direct<R, false, true>> {

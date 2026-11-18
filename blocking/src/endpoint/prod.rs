@@ -1,5 +1,5 @@
 use super::{BlockingEndpoint, TransferError, WaitError};
-use crate::{rb::BlockingRbHandle, sync::Semaphore};
+use crate::rb::BlockingRbHandle;
 use core::time::Duration;
 #[cfg(feature = "std")]
 use ringbuf::traits::Delegate;
@@ -11,12 +11,6 @@ pub type BlockingProd<R> = BlockingEndpoint<R, true, false>;
 
 unsafe impl<R: BlockingRbHandle> DelegateObserver for BlockingProd<R> {}
 unsafe impl<R: BlockingRbHandle> DelegateProducer for BlockingProd<R> {}
-
-macro_rules! wait_iter {
-    ($self:expr) => {
-        $self.rb.rb().markers().read.take_iter($self.remaining_timeout()).reset()
-    };
-}
 
 impl<R: BlockingRbHandle> BlockingProd<R> {
     pub fn is_closed(&self) -> bool {
@@ -41,19 +35,24 @@ impl<R: BlockingRbHandle> BlockingProd<R> {
         if count == 0 {
             return Ok(());
         }
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             if self.is_closed() {
                 return Err(WaitError::Closed);
             }
             if self.base.vacant_len() >= count {
                 return Ok(());
             }
+            if !self.wait_next(&mut timeouts) {
+                break;
+            }
         }
         Err(WaitError::TimedOut)
     }
 
     pub fn push(&mut self, mut item: <Self as Observer>::Item) -> Result<(), (WaitError, <Self as Observer>::Item)> {
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             if self.is_closed() {
                 return Err((WaitError::Closed, item));
             }
@@ -63,6 +62,9 @@ impl<R: BlockingRbHandle> BlockingProd<R> {
             };
             if self.is_closed() {
                 return Err((WaitError::Closed, item));
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err((WaitError::TimedOut, item))
@@ -77,7 +79,8 @@ impl<R: BlockingRbHandle> BlockingProd<R> {
             return Ok(0);
         }
         let mut count = 0;
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             if self.is_closed() {
                 return Err(TransferError {
                     completed: count,
@@ -87,6 +90,9 @@ impl<R: BlockingRbHandle> BlockingProd<R> {
             count += self.base.push_iter(&mut *iter);
             if iter.peek().is_none() {
                 return Ok(count);
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err(TransferError {
@@ -106,7 +112,8 @@ where
             return Ok(0);
         }
         let mut count = 0;
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             if self.is_closed() {
                 return Err(TransferError {
                     completed: count,
@@ -118,6 +125,9 @@ where
             count += n;
             if slice.is_empty() {
                 return Ok(count);
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err(TransferError {
@@ -140,13 +150,17 @@ where
         if buf.is_empty() {
             return Ok(0);
         }
-        for _ in wait_iter!(self) {
+        let mut timeouts = self.timeouts();
+        loop {
             if self.is_closed() {
                 return Ok(0);
             }
             let n = self.base.push_slice(buf);
             if n > 0 {
                 return Ok(n);
+            }
+            if !self.wait_next(&mut timeouts) {
+                break;
             }
         }
         Err(io::ErrorKind::TimedOut.into())

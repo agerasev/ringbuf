@@ -14,6 +14,7 @@ use crate::{
     },
 };
 use core::{
+    marker::PhantomData,
     mem::{ManuallyDrop, MaybeUninit},
     num::NonZeroUsize,
     ptr,
@@ -23,6 +24,7 @@ use core::{
 pub struct Direct<R: RbHandle, const P: bool, const C: bool> {
     rb: R,
     active: bool,
+    item: PhantomData<<R::Rb as Observer>::Item>,
 }
 
 /// Observer of a ring buffer.
@@ -32,11 +34,12 @@ pub type Prod<R> = Direct<R, true, false>;
 /// Consumer of a ring buffer.
 pub type Cons<R> = Direct<R, false, true>;
 
-impl<R: RbHandle> Clone for Obs<R> {
+impl<R: RbHandle + Clone> Clone for Obs<R> {
     fn clone(&self) -> Self {
         Self {
             rb: self.rb.clone(),
             active: true,
+            item: PhantomData,
         }
     }
 }
@@ -63,7 +66,11 @@ impl<R: RbHandle, const P: bool, const C: bool> Direct<R, P, C> {
             }
             return Err((super::AcquireError::ConsumerHeld, rb));
         }
-        Ok(Self { rb, active: true })
+        Ok(Self {
+            rb,
+            active: true,
+            item: PhantomData,
+        })
     }
 
     /// Acquire endpoint rights without checking their prior state.
@@ -77,7 +84,11 @@ impl<R: RbHandle, const P: bool, const C: bool> Direct<R, P, C> {
         if C {
             unsafe { rb.rb().hold_read(true) };
         }
-        Self { rb, active: true }
+        Self {
+            rb,
+            active: true,
+            item: PhantomData,
+        }
     }
 
     pub fn is_active(&self) -> bool {
@@ -85,10 +96,14 @@ impl<R: RbHandle, const P: bool, const C: bool> Direct<R, P, C> {
     }
 
     /// Get ring buffer observer.
-    pub fn observe(&self) -> Obs<R> {
+    pub fn observe(&self) -> Obs<R>
+    where
+        R: Clone,
+    {
         Obs {
             rb: self.rb.clone(),
             active: true,
+            item: PhantomData,
         }
     }
 
@@ -256,7 +271,10 @@ impl<R: RbHandle> Direct<R, true, false> {
         unsafe { super::Deferred::from_endpoint(self) }
     }
     /// Temporarily defer this endpoint. Drop commits; forgetting may leak items.
-    pub fn defer(&mut self) -> super::DeferredProd<&mut Self> {
+    pub fn defer(&mut self) -> super::DeferredProd<&mut Self>
+    where
+        R: Clone,
+    {
         assert!(self.is_active(), "endpoint is closed");
         unsafe { super::Deferred::from_endpoint(self) }
     }
@@ -269,8 +287,22 @@ impl<R: RbHandle> Direct<R, false, true> {
         unsafe { super::Deferred::from_endpoint(self) }
     }
     /// Temporarily defer this endpoint. Drop commits; forgetting may leak items.
-    pub fn defer(&mut self) -> super::DeferredCons<&mut Self> {
+    pub fn defer(&mut self) -> super::DeferredCons<&mut Self>
+    where
+        R: Clone,
+    {
         assert!(self.is_active(), "endpoint is closed");
         unsafe { super::Deferred::from_endpoint(self) }
     }
 }
+
+// SAFETY: observers expose only metadata through safe shared access.
+// Producer/consumer endpoints retain the stricter Item: Sync auto-trait bound.
+unsafe impl<R: RbHandle + Sync> Sync for Obs<R> {}
+
+// SAFETY: the handle is Sync, and all shared data views contain Sync items.
+unsafe impl<R: RbHandle + Sync> Sync for Prod<R> where <R::Rb as Observer>::Item: Sync {}
+// SAFETY: the handle is Sync, and all shared data views contain Sync items.
+unsafe impl<R: RbHandle + Sync> Sync for Cons<R> where <R::Rb as Observer>::Item: Sync {}
+// SAFETY: both roles use the same Sync handle and Sync items.
+unsafe impl<R: RbHandle + Sync> Sync for Direct<R, true, true> where <R::Rb as Observer>::Item: Sync {}

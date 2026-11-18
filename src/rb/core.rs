@@ -235,6 +235,15 @@ impl<S: Storage + ?Sized, I: Indices, M: EndpointPolicy<S, I>> Split for Arc<Rb<
     }
 }
 #[cfg(feature = "alloc")]
+impl<S: Storage + ?Sized, I: Indices, M: EndpointPolicy<S, I>> Split for alloc::rc::Rc<Rb<S, I, M>> {
+    type Prod = M::Prod<Self>;
+    type Cons = M::Cons<Self>;
+
+    fn split(self) -> (Self::Prod, Self::Cons) {
+        M::wrap_pair(crate::endpoint::try_split(self).unwrap_or_else(|_| panic!("endpoint already held or tracking disabled")))
+    }
+}
+#[cfg(feature = "alloc")]
 impl<S: Storage + ?Sized, I: Indices, M: EndpointPolicy<S, I>> Split for Box<Rb<S, I, M>> {
     type Prod = M::Prod<Arc<Rb<S, I, M>>>;
     type Cons = M::Cons<Arc<Rb<S, I, M>>>;
@@ -279,3 +288,18 @@ use crate::traits::{RawConsumer, RawObserver, RawProducer, RawRingBuffer};
 
 #[allow(unused_imports)]
 use crate::traits::Presence;
+
+// SAFETY: owned and mutable access both refer to this buffer and its storage.
+unsafe impl<S: Storage + ?Sized, I: Indices, M: Markers> super::RbHandle for Rb<S, I, M> {
+    type Rb = Self;
+    fn rb(&self) -> &Self {
+        self
+    }
+}
+unsafe impl<S: Storage + ?Sized, I: Indices, M: Markers> super::RbMut for Rb<S, I, M> {
+    fn rb_mut(&mut self) -> &mut Self {
+        self
+    }
+}
+
+crate::impl_ring_buffer_methods!(Rb<S, I, M>, [S: Storage + ?Sized, I: Indices, M: Markers]);

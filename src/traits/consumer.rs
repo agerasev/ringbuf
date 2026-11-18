@@ -169,7 +169,13 @@ pub trait Consumer: Observer + crate::traits::RawConsumer {
         unsafe { self.prepare_read() };
         crate::ExactError::check(N, self.capacity().get(), self.occupied_len())?;
         let mut slots = crate::utils::uninit_array::<Self::Item, N>();
-        self.peek_slice_uninit(&mut slots);
+        let copied = self.peek_slice_uninit(&mut slots);
+        if copied != N {
+            return Err(crate::ExactError::Unavailable {
+                requested: N,
+                available: copied,
+            });
+        }
         // Construct the owner before publishing removal, so a panicking notification
         // still drops each moved item exactly once.
         let result = unsafe { (&slots as *const _ as *const [Self::Item; N]).read() };

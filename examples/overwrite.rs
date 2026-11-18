@@ -1,4 +1,4 @@
-use ringbuf::{HeapRb, traits::*};
+use ringbuf::HeapRb;
 
 fn main() {
     let mut rb = HeapRb::<i32>::new(2);
