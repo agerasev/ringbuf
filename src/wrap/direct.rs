@@ -51,7 +51,12 @@ impl<R: RbRef, const P: bool, const C: bool> Direct<R, P, C> {
             assert!(!unsafe { rb.rb().hold_write(true) });
         }
         if C {
-            assert!(!unsafe { rb.rb().hold_read(true) });
+            let read_was_held = unsafe { rb.rb().hold_read(true) };
+            if read_was_held && P {
+                // Release the write end taken above, otherwise it would stay held forever.
+                unsafe { rb.rb().hold_write(false) };
+            }
+            assert!(!read_was_held);
         }
         Self { rb, _item: PhantomData }
     }
