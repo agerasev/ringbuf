@@ -60,7 +60,7 @@ macro_rules! rb_impl_producer_traits {
         {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
                 let n = self.push_slice(buf);
-                if n == 0 {
+                if n == 0 && !buf.is_empty() {
                     Err(std::io::ErrorKind::WouldBlock.into())
                 } else {
                     Ok(n)
@@ -105,7 +105,7 @@ macro_rules! rb_impl_consumer_traits {
         {
             fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
                 let n = self.pop_slice(buf);
-                if n == 0 {
+                if n == 0 && !buf.is_empty() {
                     Err(std::io::ErrorKind::WouldBlock.into())
                 } else {
                     Ok(n)
