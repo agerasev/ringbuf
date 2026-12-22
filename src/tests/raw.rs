@@ -68,3 +68,34 @@ fn mutable_handle_uses_referenced_buffer() {
     exercise(&mut rb);
     assert_eq!(rb.try_pop(), Some(8));
 }
+
+#[cfg(debug_assertions)]
+mod raw_parts {
+    use crate::{storage::Array, tests::Rb};
+    use core::mem::MaybeUninit;
+
+    fn make(read: usize, write: usize) {
+        let storage = Array::<u8, 4>::from([MaybeUninit::new(0); 4]);
+        // SAFETY: `u8` has no drop glue; invalid indices are rejected before use.
+        drop(unsafe { Rb::from_raw_parts(storage, read, write) });
+    }
+
+    #[test]
+    fn valid_indices() {
+        for (read, write) in [(0, 0), (0, 4), (4, 0), (7, 3), (7, 7)] {
+            make(read, write);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "indices must be less than")]
+    fn index_out_of_range() {
+        make(8, 8);
+    }
+
+    #[test]
+    #[should_panic(expected = "more items than capacity")]
+    fn occupied_exceeds_capacity() {
+        make(0, 5);
+    }
+}
