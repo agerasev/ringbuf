@@ -132,3 +132,29 @@ fn read_from() {
 
     assert!(cons.pop_iter().eq([2; 3]));
 }
+
+#[test]
+fn empty_io_buffers_return_zero() {
+    use std::io::Write;
+
+    let mut rb = Rb::<Array<u8, 2>>::default();
+
+    // Endpoints: zero-length calls succeed whether the buffer is empty or full.
+    {
+        let (mut prod, mut cons) = rb.split_ref();
+        assert_eq!(prod.write(&[]).unwrap(), 0);
+        assert_eq!(cons.read(&mut []).unwrap(), 0);
+        assert_eq!(prod.write(&[1, 2]).unwrap(), 2);
+        assert_eq!(prod.write(&[]).unwrap(), 0);
+        assert_eq!(cons.read(&mut []).unwrap(), 0);
+
+        // A full buffer still reports `WouldBlock` for a non-empty write.
+        assert_eq!(prod.write(&[3]).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(cons.pop_slice(&mut [0; 2]), 2);
+        assert_eq!(cons.read(&mut [0]).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    }
+
+    // The ring buffer itself.
+    assert_eq!(rb.write(&[]).unwrap(), 0);
+    assert_eq!(rb.read(&mut []).unwrap(), 0);
+}

@@ -1,6 +1,6 @@
 use super::{
     macros::{rb_impl_consumer_traits, rb_impl_init, rb_impl_producer_traits},
-    utils::{assert_capacity, ranges},
+    utils::{assert_capacity, debug_assert_indices, ranges},
 };
 use crate::traits::Raw;
 #[cfg(feature = "alloc")]
@@ -64,9 +64,14 @@ impl<S: Storage> SharedRb<S> {
     /// # Safety
     ///
     /// The items in storage inside `read..write` range must be initialized, items outside this range must be uninitialized.
-    /// `read` and `write` positions must be valid (see implementation details).
+    ///
+    /// `read` and `write` must both be less than `2 * storage.len()`, and the number of occupied slots
+    /// `(write - read) mod (2 * storage.len())` must not exceed `storage.len()`.
+    /// Item `i` is stored in the slot `i mod storage.len()`. Violating this may produce aliasing mutable slices.
+    /// These conditions on indices are checked only when debug assertions are enabled.
     pub unsafe fn from_raw_parts(storage: S, read: usize, write: usize) -> Self {
         assert_capacity(storage.len());
+        debug_assert_indices(storage.len(), read, write);
         Self {
             storage,
             read_index: CachePadded::new(AtomicUsize::new(read)),

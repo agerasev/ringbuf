@@ -5,6 +5,18 @@ pub fn assert_capacity(capacity: usize) {
     assert!(capacity <= usize::MAX / 2, "capacity exceeds usize::MAX / 2");
 }
 
+/// Checks (in debug builds only) that indices are reduced modulo `2 * capacity` and describe at most `capacity` items.
+///
+/// `capacity` must be already checked by [`assert_capacity`], so `2 * capacity` doesn't overflow.
+pub fn debug_assert_indices(capacity: usize, read: usize, write: usize) {
+    let modulus = 2 * capacity;
+    debug_assert!(read < modulus && write < modulus, "indices must be less than 2 * capacity");
+    debug_assert!(
+        if write >= read { write - read } else { modulus - (read - write) } <= capacity,
+        "indices describe more items than capacity"
+    );
+}
+
 /// Returns a pair of ranges between `start` and `end` indices in a ring buffer with specific `capacity`.
 ///
 /// `start` and `end` may be arbitrarily large, but their mathematical forward distance
