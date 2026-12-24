@@ -40,8 +40,10 @@ pub unsafe trait RawObserver: Observer {
 /// Raw producer implementation.
 ///
 /// # Safety
-/// An exclusive borrow grants unique producer rights. Its bounds designate only
-/// vacant slots. Publication must finish before returning or unwinding, including
+/// An exclusive borrow grants unique producer rights. The vacant range starts
+/// at `write_index()` and ends one capacity past `read_index_for_vacancy()`
+/// modulo twice the capacity. Every slot in that range must be available to the
+/// endpoint. Publication must finish before returning or unwinding, including
 /// when a notification panics. Safe Producer overrides must honor their
 /// documented range, initialization, and transfer postconditions as well.
 pub unsafe trait RawProducer: RawObserver {
@@ -54,7 +56,8 @@ pub unsafe trait RawProducer: RawObserver {
     ///
     /// # Safety
     /// The caller must own the producer. Advance only over newly initialized
-    /// slots, ending all mutable access to them before publication. The new
+    /// slots within this endpoint's acquired vacant range, ending all mutable
+    /// access to them before publication. The new
     /// index must be below twice the capacity.
     unsafe fn set_write_index(&self, value: usize);
 
@@ -82,7 +85,8 @@ pub unsafe trait RawConsumer: RawObserver {
     ///
     /// # Safety
     /// The caller must own the consumer. Advance only over items already moved
-    /// out or destroyed, ending all access to their slots before release.
+    /// out or destroyed within this endpoint's acquired occupied range, ending
+    /// all access to their slots before release.
     /// The new index must be below twice the capacity.
     unsafe fn set_read_index(&self, value: usize);
 

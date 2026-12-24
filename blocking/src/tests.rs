@@ -165,6 +165,22 @@ fn iter_all() {
 }
 
 #[test]
+fn iterator_transfers_stop_at_each_end() {
+    for capacity in [1, 3] {
+        let (mut producer, mut consumer) = BlockingHeapRb::<u8>::new(capacity).split();
+        producer.set_timeout(Some(Duration::ZERO));
+        let mut steps = [Some(1), None, Some(2), None, None, Some(3), None].into_iter();
+        let mut items = core::iter::from_fn(|| steps.next().flatten()).peekable();
+        for expected in [Some(1), Some(2), None, Some(3)] {
+            let count = usize::from(expected.is_some());
+            assert_eq!(producer.push_all_iter(&mut items), Ok(count));
+            assert_eq!(consumer.try_pop(), expected);
+            assert!(consumer.is_empty());
+        }
+    }
+}
+
+#[test]
 #[cfg_attr(miri, ignore)]
 fn write_read() {
     let rb = BlockingHeapRb::<u8>::new(7);

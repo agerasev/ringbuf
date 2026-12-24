@@ -6,7 +6,7 @@
 #[allow(deprecated)]
 use super::frozen::Frozen;
 use super::{
-    direct::{Direct, Obs},
+    direct::{Direct, Obs, next_index},
     traits::Endpoint,
 };
 use crate::{
@@ -84,7 +84,7 @@ impl<R: RbHandle, const P: bool, const C: bool> Cached<R, P, C> {
 
     pub(crate) fn fetch(&self) {
         if P {
-            self.read.set(self.base.read_released_index());
+            self.read.set(self.base.read_index_for_vacancy());
         }
         if C {
             self.write.set(self.base.write_index());
@@ -117,6 +117,15 @@ impl<R: RbHandle, const P: bool, const C: bool> AsMut<Self> for Cached<R, P, C> 
 impl<R: RbHandle, const P: bool, const C: bool> Observer for Cached<R, P, C> {
     type Item = <R::Rb as Observer>::Item;
 
+    fn read_released_index(&self) -> usize {
+        self.base.read_released_index()
+    }
+    fn read_claimed_index(&self) -> usize {
+        self.base.read_claimed_index()
+    }
+    fn read_index_for_vacancy(&self) -> usize {
+        if P { self.read_index() } else { self.base.read_index_for_vacancy() }
+    }
     fn retained_len(&self) -> usize {
         self.base.rb().retained_len()
     }
@@ -131,6 +140,9 @@ impl<R: RbHandle, const P: bool, const C: bool> Observer for Cached<R, P, C> {
 
     #[inline]
     fn read_index(&self) -> usize {
+        if !P && !C {
+            return self.base.read_index();
+        }
         if C && self.refresh.get() {
             self.read.set(self.base.read_index());
         }
@@ -141,6 +153,9 @@ impl<R: RbHandle, const P: bool, const C: bool> Observer for Cached<R, P, C> {
     }
     #[inline]
     fn write_index(&self) -> usize {
+        if !P && !C {
+            return self.base.write_index();
+        }
         if P && self.refresh.get() {
             self.write.set(self.base.write_index());
         }
@@ -177,35 +192,44 @@ unsafe impl<R: RbHandle, const P: bool, const C: bool> crate::traits::RawObserve
 impl<R: RbHandle> Producer for CachedProd<R> {
     fn try_push(&mut self, elem: Self::Item) -> Result<(), Self::Item> {
         unsafe { self.prepare_write() };
-        let capacity = self.capacity().get();
-        if self.write.get().abs_diff(self.read.get()) == capacity {
+        let capacity = self.capacity();
+        if self.write.get().abs_diff(self.read.get()) == capacity.get() {
             self.fetch();
         }
-        if self.write.get().abs_diff(self.read.get()) == capacity {
+        if self.write.get().abs_diff(self.read.get()) == capacity.get() {
             return Err(elem);
         }
         let write = self.write.get();
         // The cached read index only underestimates the available space.
         unsafe {
             self.rb().slot_mut(write).write(elem);
-            self.advance_write_index(1);
+            self.publish_write(next_index(write, capacity));
         }
         Ok(())
+    }
+}
+
+impl<R: RbHandle> CachedProd<R> {
+    #[inline]
+    unsafe fn publish_write(&self, value: usize) {
+        self.write.set(value);
+        unsafe { self.base.set_write_index(value) };
     }
 }
 
 unsafe impl<R: RbHandle> crate::traits::RawProducer for CachedProd<R> {
     unsafe fn prepare_write(&mut self) {
         if self.refresh.replace(false) {
-            self.read.set(self.base.read_released_index());
+            self.fetch();
             self.write.set(self.base.write_index());
         }
     }
 
     #[inline]
     unsafe fn set_write_index(&self, value: usize) {
-        self.write.set(value);
-        unsafe { self.base.set_write_index(value) };
+        // A raw caller can have acquired newer peer progress through the backing RB.
+        self.refresh.set(true);
+        unsafe { self.publish_write(value) };
     }
 }
 
@@ -219,10 +243,19 @@ impl<R: RbHandle> Consumer for CachedCons<R> {
             return None;
         }
         let read = self.read.get();
+        let next = next_index(read, self.capacity());
         // Move the item out before publishing the slot for reuse.
         let item = unsafe { self.rb().slot_mut(read).assume_init_read() };
-        unsafe { self.advance_read_index(1) };
+        unsafe { self.release_read(next) };
         Some(item)
+    }
+}
+
+impl<R: RbHandle> CachedCons<R> {
+    #[inline]
+    unsafe fn release_read(&self, value: usize) {
+        self.read.set(value);
+        unsafe { self.base.set_read_index(value) };
     }
 }
 
@@ -239,8 +272,9 @@ unsafe impl<R: RbHandle> crate::traits::RawConsumer for CachedCons<R> {
 
     #[inline]
     unsafe fn set_read_index(&self, value: usize) {
-        self.read.set(value);
-        unsafe { self.base.set_read_index(value) };
+        // A raw removal can advance past the cached write cursor.
+        self.refresh.set(true);
+        unsafe { self.release_read(value) };
     }
 }
 

@@ -52,7 +52,7 @@ impl<R: RbHandle, const P: bool, const C: bool> Direct<R, P, C> {
         Self::try_new(rb).unwrap_or_else(|_| panic!("endpoint is held or ownership tracking is disabled"))
     }
 
-    /// Acquire endpoint rights without panicking; returns the handle on failure.
+    /// Acquire endpoint rights, returning the handle on an ownership conflict.
     pub fn try_new(rb: R) -> Result<Self, (super::AcquireError, R)> {
         if (P || C) && !rb.rb().tracking_enabled() {
             return Err((super::AcquireError::Untracked, rb));
@@ -63,6 +63,7 @@ impl<R: RbHandle, const P: bool, const C: bool> Direct<R, P, C> {
         if C && unsafe { rb.rb().hold_read(true) } {
             if P {
                 unsafe { rb.rb().hold_write(false) };
+                rb.rb().notify_write();
             }
             return Err((super::AcquireError::ConsumerHeld, rb));
         }
@@ -175,10 +176,19 @@ impl<R: RbHandle, const P: bool, const C: bool> Observer for Direct<R, P, C> {
         if self.active { self.rb().read_index() } else { 0 }
     }
     fn read_released_index(&self) -> usize {
-        if self.active { self.rb().read_released_index() } else { 0 }
+        self.rb().read_released_index()
     }
     fn read_claimed_index(&self) -> usize {
-        if self.active { self.rb().read_claimed_index() } else { 0 }
+        self.rb().read_claimed_index()
+    }
+    fn read_index_for_vacancy(&self) -> usize {
+        if self.active { self.rb().read_released_index() } else { 0 }
+    }
+    fn retained_len(&self) -> usize {
+        self.rb().retained_len()
+    }
+    fn queued_len(&self) -> usize {
+        self.rb().queued_len()
     }
     #[inline]
     fn write_index(&self) -> usize {
@@ -218,7 +228,7 @@ unsafe impl<R: RbHandle, const P: bool, const C: bool> crate::traits::RawObserve
 }
 
 #[inline]
-fn next_index(index: usize, capacity: NonZeroUsize) -> usize {
+pub(super) fn next_index(index: usize, capacity: NonZeroUsize) -> usize {
     // Valid cursors are below twice the capacity, which fits in usize.
     let next = index + 1;
     if next == 2 * capacity.get() { 0 } else { next }

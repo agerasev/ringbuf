@@ -71,24 +71,30 @@ impl<R: BlockingRbHandle> BlockingProd<R> {
     }
 
     /// Stream from a caller-owned peekable iterator. Unsent values remain in it.
+    /// Each call consumes the first `None` returned by the iterator and stops there.
     pub fn push_all_iter<I: Iterator<Item = <Self as Observer>::Item>>(
         &mut self,
         iter: &mut core::iter::Peekable<I>,
     ) -> Result<usize, TransferError> {
-        if iter.peek().is_none() {
-            return Ok(0);
-        }
         let mut count = 0;
         let mut timeouts = self.timeouts();
         loop {
-            if self.is_closed() {
-                return Err(TransferError {
-                    completed: count,
-                    reason: WaitError::Closed,
+            if iter.peek().is_some() {
+                if self.is_closed() {
+                    return Err(TransferError {
+                        completed: count,
+                        reason: WaitError::Closed,
+                    });
+                }
+                // Keep the first None in the lookahead even if the buffer has room for more.
+                let batch = core::iter::from_fn(|| {
+                    iter.peek()?;
+                    iter.next()
                 });
+                count += self.base.push_iter(batch);
             }
-            count += self.base.push_iter(&mut *iter);
             if iter.peek().is_none() {
+                let _ = iter.next();
                 return Ok(count);
             }
             if !self.wait_next(&mut timeouts) {

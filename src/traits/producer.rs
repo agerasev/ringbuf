@@ -21,7 +21,7 @@ pub trait Producer: Observer + crate::traits::RawProducer {
         unsafe {
             self.unsafe_slices(
                 self.write_index(),
-                add_mod(self.read_released_index(), self.capacity().get(), modulus(self)),
+                add_mod(self.read_index_for_vacancy(), self.capacity().get(), modulus(self)),
             )
         }
     }
@@ -39,7 +39,7 @@ pub trait Producer: Observer + crate::traits::RawProducer {
         unsafe {
             self.unsafe_slices_mut(
                 self.write_index(),
-                add_mod(self.read_released_index(), self.capacity().get(), modulus(self)),
+                add_mod(self.read_index_for_vacancy(), self.capacity().get(), modulus(self)),
             )
         }
     }
@@ -123,19 +123,24 @@ pub trait Producer: Observer + crate::traits::RawProducer {
     where
         Self::Item: Copy,
     {
-        unsafe { self.prepare_write() };
-        crate::ExactError::check(items.len(), self.capacity().get(), self.vacant_len())?;
-        self.push_slice(items);
+        let (left, right) = exact_vacant_slices(self, items.len())?;
+        let (first, second) = items.split_at(left.len());
+        write_slice(left, first);
+        write_slice(right, second);
+        unsafe { self.advance_write_index(items.len()) };
         Ok(())
     }
 
     /// Move an entire array into the queue, returning the untouched array on failure.
     fn try_push_array<const N: usize>(&mut self, items: [Self::Item; N]) -> Result<(), (crate::ExactError, [Self::Item; N])> {
-        unsafe { self.prepare_write() };
-        if let Err(error) = crate::ExactError::check(N, self.capacity().get(), self.vacant_len()) {
-            return Err((error, items));
+        let (left, right) = match exact_vacant_slices(self, N) {
+            Ok(slices) => slices,
+            Err(error) => return Err((error, items)),
+        };
+        for (slot, item) in left.iter_mut().chain(right).zip(items) {
+            slot.write(item);
         }
-        self.push_iter(items.into_iter());
+        unsafe { self.advance_write_index(N) };
         Ok(())
     }
 
@@ -179,6 +184,18 @@ pub trait Producer: Observer + crate::traits::RawProducer {
         unsafe { self.advance_write_index(read_count) };
         Some(Ok(read_count))
     }
+}
+
+fn exact_vacant_slices<P: Producer + ?Sized>(
+    producer: &mut P,
+    count: usize,
+) -> Result<(&mut [MaybeUninit<P::Item>], &mut [MaybeUninit<P::Item>]), crate::ExactError> {
+    unsafe { producer.prepare_write() };
+    let capacity = producer.capacity().get();
+    let (left, right) = producer.vacant_slices_mut();
+    crate::ExactError::check(count, capacity, left.len() + right.len())?;
+    let first = count.min(left.len());
+    Ok((&mut left[..first], &mut right[..count - first]))
 }
 
 /// Trait used for delegating consumer methods.

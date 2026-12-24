@@ -176,29 +176,31 @@ impl<R: BlockingRbHandle> BlockingCons<R> {
         let mut count = 0;
         let mut timeouts = self.timeouts();
         loop {
-            let closed = self.is_closed();
-            loop {
-                if count == limit {
-                    return Ok(count);
-                }
-                if vec.len() == vec.capacity() {
-                    vec.try_reserve((limit - count).min(vec.capacity().max(16)))
-                        .map_err(|error| CollectError::Allocation { completed: count, error })?;
-                }
-                let take = (limit - count).min(vec.spare_capacity_mut().len());
-                let n = self.base.pop_slice_uninit(&mut vec.spare_capacity_mut()[..take]);
-                unsafe { vec.set_len(vec.len() + n) };
-                count += n;
-                if n == 0 {
-                    break;
-                }
-            }
-            if closed {
+            if count == limit {
                 return Ok(count);
             }
-            if !self.wait_next(&mut timeouts) {
+            let closed = self.is_closed();
+            if self.base.first().is_none() {
+                if closed {
+                    return Ok(count);
+                }
+                if self.wait_next(&mut timeouts) {
+                    continue;
+                }
                 break;
             }
+            // Always attempt the first ready batch, even for a zero timeout.
+            if count > 0 && timeouts.next().is_none() {
+                break;
+            }
+            if vec.len() == vec.capacity() {
+                vec.try_reserve((limit - count).min(vec.capacity().max(16)))
+                    .map_err(|error| CollectError::Allocation { completed: count, error })?;
+            }
+            let take = (limit - count).min(vec.spare_capacity_mut().len());
+            let n = self.base.pop_slice_uninit(&mut vec.spare_capacity_mut()[..take]);
+            unsafe { vec.set_len(vec.len() + n) };
+            count += n;
         }
         Err(CollectError::Wait(TransferError {
             completed: count,

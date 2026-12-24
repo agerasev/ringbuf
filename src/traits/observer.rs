@@ -25,13 +25,19 @@ pub trait Observer {
     /// Index value is in range `0..(2 * capacity)`.
     fn write_index(&self) -> usize;
 
-    /// Oldest slot still retained by the consumer.
+    /// Published read cursor of the oldest slot still retained by the consumer.
     fn read_released_index(&self) -> usize {
         self.read_index()
     }
-    /// First initialized slot still owned by the backing ring buffer.
+    /// Published claim cursor of the first initialized slot still owned by the backing ring buffer.
     fn read_claimed_index(&self) -> usize {
         self.read_index()
+    }
+
+    /// Read cursor used to bound this endpoint's vacant slots.
+    /// Deferred producers advance this cursor when they fetch released slots.
+    fn read_index_for_vacancy(&self) -> usize {
+        self.read_released_index()
     }
 
     /// Queued items plus consumer-owned slots not yet released.
@@ -57,7 +63,7 @@ pub trait Observer {
     fn vacant_len(&self) -> usize {
         let modulus = modulus(self);
         sub_mod(
-            add_mod(self.read_released_index(), self.capacity().get(), modulus),
+            add_mod(self.read_index_for_vacancy(), self.capacity().get(), modulus),
             self.write_index(),
             modulus,
         )
@@ -115,6 +121,9 @@ where
     }
     fn read_claimed_index(&self) -> usize {
         self.base().read_claimed_index()
+    }
+    fn read_index_for_vacancy(&self) -> usize {
+        self.base().read_index_for_vacancy()
     }
 
     fn retained_len(&self) -> usize {

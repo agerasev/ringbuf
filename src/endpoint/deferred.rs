@@ -196,6 +196,15 @@ impl<E: Endpoint, const P: bool, const C: bool> Observer for Deferred<E, P, C> {
     fn write_index(&self) -> usize {
         self.write.get()
     }
+    fn read_released_index(&self) -> usize {
+        self.buffer().read_released_index()
+    }
+    fn read_claimed_index(&self) -> usize {
+        self.buffer().read_claimed_index()
+    }
+    fn read_index_for_vacancy(&self) -> usize {
+        self.read.get()
+    }
     fn retained_len(&self) -> usize {
         self.buffer().retained_len()
     }

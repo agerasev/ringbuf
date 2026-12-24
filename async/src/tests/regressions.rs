@@ -1,14 +1,44 @@
 use crate::{AsyncHeapRb, WaitError, async_transfer, traits::*};
-use alloc::string::String;
+use alloc::{string::String, sync::Arc};
 use core::{
     future::Future,
     pin::Pin,
+    sync::atomic::{AtomicUsize, Ordering},
     task::{Context, Poll},
 };
-use futures::{future::FusedFuture, task::noop_waker_ref};
+use futures::{
+    future::FusedFuture,
+    task::{ArcWake, noop_waker_ref, waker},
+};
+
+#[derive(Default)]
+struct WakeCount(AtomicUsize);
+
+impl ArcWake for WakeCount {
+    fn wake_by_ref(this: &Arc<Self>) {
+        this.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 fn poll<F: Future + Unpin>(future: &mut F) -> Poll<F::Output> {
     Pin::new(future).poll(&mut Context::from_waker(noop_waker_ref()))
+}
+
+#[test]
+fn combined_acquisition_wakes_consumer_on_producer_rollback() {
+    use ringbuf::endpoint::{AcquireError, direct::Direct};
+
+    let rb = AsyncHeapRb::<u8>::new(1);
+    let mut cons = crate::AsyncCons::new(&rb);
+    let wakes = Arc::new(WakeCount::default());
+    // Model the waiter registered while the tentative producer is visible.
+    cons.register_waker(&waker(wakes.clone()));
+    assert!(matches!(
+        Direct::<_, true, true>::try_new(&rb),
+        Err((AcquireError::ConsumerHeld, _))
+    ));
+    assert_eq!(wakes.0.load(Ordering::SeqCst), 1);
+    assert_eq!(poll(&mut cons.wait_occupied(1)), Poll::Ready(Err(WaitError::Closed)));
 }
 
 #[test]
@@ -286,6 +316,25 @@ fn bounded_collection_moves_noncopy_items_and_reports_progress() {
 }
 
 #[test]
+fn collection_only_grows_for_available_items() {
+    let (mut producer, mut consumer) = AsyncHeapRb::<u8>::new(1).split();
+    let mut output = alloc::vec::Vec::new();
+    assert!(poll(&mut consumer.pop_until_end(&mut output)).is_pending());
+    assert_eq!(output.capacity(), 0);
+
+    output.reserve_exact(1);
+    let capacity = output.capacity();
+    output.resize(capacity - 1, 0);
+    producer.try_push(7).unwrap();
+    drop(producer);
+    assert!(matches!(poll(&mut consumer.pop_until_end(&mut output)), Poll::Ready(Ok(1))));
+    assert_eq!(output.last(), Some(&7));
+    assert_eq!(output.capacity(), capacity);
+    assert!(matches!(poll(&mut consumer.pop_until_end(&mut output)), Poll::Ready(Ok(0))));
+    assert_eq!(output.capacity(), capacity);
+}
+
+#[test]
 fn wait_results_distinguish_thresholds_and_closure() {
     for closed in [false, true] {
         let (mut prod, mut cons) = AsyncHeapRb::<u8>::new(2).split();
@@ -366,20 +415,12 @@ fn cancelling_transfer_preserves_undelivered_items() {
 
 #[test]
 fn transfer_wakes_for_both_queues_and_preserves_items_on_close() {
-    use alloc::{boxed::Box, sync::Arc};
-    use core::sync::atomic::{AtomicUsize, Ordering};
-    use futures::task::{ArcWake, waker};
-    struct Count(AtomicUsize);
-    impl ArcWake for Count {
-        fn wake_by_ref(this: &Arc<Self>) {
-            this.0.fetch_add(1, Ordering::SeqCst);
-        }
-    }
+    use alloc::boxed::Box;
     for close in [false, true] {
         let (mut writer, mut src) = AsyncHeapRb::new(1).split();
         let (mut dst, mut reader) = AsyncHeapRb::new(1).split();
         dst.try_push(0).unwrap();
-        let count = Arc::new(Count(AtomicUsize::new(0)));
+        let count = Arc::new(WakeCount::default());
         let waker = waker(count.clone());
         let mut cx = Context::from_waker(&waker);
         let mut transfer = Box::pin(async_transfer(&mut src, &mut dst, Some(1)));

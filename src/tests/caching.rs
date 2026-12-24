@@ -5,14 +5,59 @@ use core::{cell::Cell, mem};
 #[test]
 fn cached_endpoints_publish_and_fetch_progress() {
     let rb = Rb::<Array<i32, 2>>::default();
+    let observer = crate::endpoint::Cached::<_, false, false>::new(&rb);
     let mut prod = CachingProd::new(&rb);
     let mut cons = CachingCons::new(&rb);
     prod.push_slice(&[0, 1]);
+    assert_eq!(observer.occupied_len(), 2);
     assert_eq!(cons.try_pop(), Some(0));
     prod.try_push(2).unwrap();
     assert_eq!(cons.try_pop(), Some(1));
     assert_eq!(cons.try_pop(), Some(2));
     assert_eq!(cons.try_pop(), None);
+    assert!(observer.is_empty());
+    assert_eq!(observer.vacant_len(), 2);
+}
+
+#[test]
+fn ownership_cursors_track_claims_while_deferred_vacancy_waits_for_fetch() {
+    let mut rb = Rb::<Array<i32, 2>>::from([10, 20]);
+    let (mut prod, mut cons) = rb.split_ref();
+    {
+        let mut reader = cons.defer();
+        assert_eq!(prod.read_claimed_index(), 2);
+        assert_eq!(reader.read_claimed_index(), 2);
+        assert_eq!(reader.try_pop(), Some(10));
+        assert_eq!(reader.read_released_index(), 0);
+
+        let mut writer = prod.defer();
+        reader.commit();
+        assert_eq!(writer.read_released_index(), 1);
+        assert_eq!(writer.read_claimed_index(), 2);
+        assert_eq!(writer.vacant_len(), 0);
+        assert_eq!(writer.vacant_slices().0.len(), 0);
+        assert_eq!(writer.push_slice(&[30]), 0);
+        assert_eq!(writer.fetch(), 1);
+        assert_eq!(writer.push_slice(&[30]), 1);
+    }
+    assert_eq!(cons.read_released_index(), 1);
+    assert_eq!(cons.read_claimed_index(), 1);
+    assert!(cons.pop_iter().eq([20, 30]));
+}
+
+#[test]
+fn closed_cached_producer_observes_progress_without_regaining_slots() {
+    let mut rb = Rb::<Array<i32, 2>>::from([10, 20]);
+    let (mut prod, mut cons) = rb.split_ref();
+    prod.close();
+    assert_eq!(cons.try_pop(), Some(10));
+    assert_eq!(prod.read_released_index(), 1);
+    assert_eq!(prod.read_claimed_index(), 1);
+    assert_eq!(prod.queued_len(), 1);
+    assert_eq!(prod.vacant_len(), 0);
+    assert_eq!(prod.try_push(30), Err(30));
+    assert_eq!(prod.push_slice(&[30]), 0);
+    assert!(cons.pop_iter().eq([20]));
 }
 
 struct CountDrop<'a>(&'a Cell<usize>);

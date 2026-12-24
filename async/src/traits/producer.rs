@@ -44,6 +44,7 @@ pub trait AsyncProducer: ringbuf::traits::Presence + Producer {
     }
 
     /// Push items from iterator waiting asynchronously if the buffer is full.
+    /// Each call consumes the first `None` returned by the iterator and stops there.
     ///
     /// Future returns:
     /// + `Ok(count)` - iterator ended after sending `count` items.
@@ -273,19 +274,23 @@ impl<A: AsyncProducer, I: Iterator<Item = A::Item>> Future for PushIterFuture<'_
             return Poll::Pending;
         }
         for pass in 0..2 {
-            if this.iter.peek().is_none() {
-                this.done = true;
-                return Poll::Ready(Ok(this.count));
+            if this.iter.peek().is_some() {
+                if this.owner.is_closed() {
+                    this.done = true;
+                    return Poll::Ready(Err(TransferError {
+                        completed: this.count,
+                        reason: WaitError::Closed,
+                    }));
+                }
+                // Keep the first None in the lookahead even if the buffer has room for more.
+                let batch = core::iter::from_fn(|| {
+                    this.iter.peek()?;
+                    this.iter.next()
+                });
+                this.count += this.owner.push_iter(batch);
             }
-            if this.owner.is_closed() {
-                this.done = true;
-                return Poll::Ready(Err(TransferError {
-                    completed: this.count,
-                    reason: WaitError::Closed,
-                }));
-            }
-            this.count += this.owner.push_iter(&mut *this.iter);
             if this.iter.peek().is_none() {
+                let _ = this.iter.next();
                 this.done = true;
                 return Poll::Ready(Ok(this.count));
             }

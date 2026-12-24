@@ -282,13 +282,16 @@ impl<A: AsyncConsumer> Future for PopVecFuture<'_, '_, A> {
                 if self.count == self.limit {
                     return Poll::Ready(Ok(self.count));
                 }
-                if vec.len() == vec.capacity()
-                    && let Err(error) = vec.try_reserve((self.limit - self.count).min(vec.capacity().max(16)))
-                {
-                    return Poll::Ready(Err(ringbuf::error::CollectError::Allocation {
-                        completed: self.count,
-                        error,
-                    }));
+                if vec.len() == vec.capacity() {
+                    if self.owner.first().is_none() {
+                        break;
+                    }
+                    if let Err(error) = vec.try_reserve((self.limit - self.count).min(vec.capacity().max(16))) {
+                        return Poll::Ready(Err(ringbuf::error::CollectError::Allocation {
+                            completed: self.count,
+                            error,
+                        }));
+                    }
                 }
                 let take = (self.limit - self.count).min(vec.spare_capacity_mut().len());
                 let n = self.owner.pop_slice_uninit(&mut vec.spare_capacity_mut()[..take]);

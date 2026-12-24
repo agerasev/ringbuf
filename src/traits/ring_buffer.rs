@@ -15,6 +15,7 @@ pub trait RingBuffer: Observer + Consumer + Producer + crate::traits::RawRingBuf
     ///
     /// Returns overwritten item if overwriting took place.
     fn push_overwrite(&mut self, elem: Self::Item) -> Option<Self::Item> {
+        unsafe { self.prepare_read() };
         let ret = if self.is_full() { self.try_pop() } else { None };
         let _ = self.try_push(elem);
         ret
@@ -37,14 +38,13 @@ pub trait RingBuffer: Observer + Consumer + Producer + crate::traits::RawRingBuf
     where
         Self::Item: Copy,
     {
-        if elems.len() > self.vacant_len() {
-            self.skip(usize::min(elems.len() - self.vacant_len(), self.occupied_len()));
+        unsafe { self.prepare_read() };
+        let elems = &elems[elems.len().saturating_sub(self.capacity().get())..];
+        let evicted = elems.len().saturating_sub(self.vacant_len());
+        if evicted != 0 {
+            self.skip(evicted);
         }
-        self.push_slice(if elems.len() > self.vacant_len() {
-            &elems[(elems.len() - self.vacant_len())..]
-        } else {
-            elems
-        });
+        self.push_slice(elems);
     }
 }
 

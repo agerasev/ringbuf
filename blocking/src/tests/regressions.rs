@@ -1,4 +1,5 @@
 use crate::{BlockingHeapRb, WaitError, sync::NO_WAIT, traits::*};
+use ringbuf::error::{CollectError, TransferError};
 use std::io::{Read, Write};
 
 #[test]
@@ -156,6 +157,44 @@ fn bounded_collection_and_timed_out_iterator_preserve_values() {
     assert_eq!(c.pop_into_vec(&mut output, 1).unwrap(), 1);
     assert_eq!(output, [0]);
     assert_eq!(c.try_pop(), Some(1));
+}
+
+#[test]
+fn collection_only_grows_for_available_items() {
+    let (mut producer, mut consumer) = BlockingHeapRb::<u8>::new(1).split();
+    let mut output = alloc::vec::Vec::new();
+    consumer.set_timeout(NO_WAIT);
+    assert!(matches!(consumer.pop_until_end(&mut output), Err(CollectError::Wait(error)) if error.reason == WaitError::TimedOut));
+    assert_eq!(output.capacity(), 0);
+
+    output.reserve_exact(1);
+    let capacity = output.capacity();
+    output.resize(capacity - 1, 0);
+    producer.try_push(7).unwrap();
+    drop(producer);
+    assert_eq!(consumer.pop_until_end(&mut output).unwrap(), 1);
+    assert_eq!(output.last(), Some(&7));
+    assert_eq!(output.capacity(), capacity);
+    assert_eq!(consumer.pop_until_end(&mut output).unwrap(), 0);
+    assert_eq!(output.capacity(), capacity);
+}
+
+#[test]
+fn collection_checks_deadline_between_ready_batches() {
+    let (mut producer, mut consumer) = BlockingHeapRb::<u8>::new(2).split();
+    producer.push_slice(&[1, 2]);
+    let mut output = alloc::vec::Vec::with_capacity(1);
+    output.resize(output.capacity() - 1, 0);
+    consumer.set_deadline(Some(std::time::Instant::now()));
+    assert!(matches!(
+        consumer.pop_into_vec(&mut output, 2),
+        Err(CollectError::Wait(TransferError {
+            completed: 1,
+            reason: WaitError::TimedOut
+        }))
+    ));
+    assert_eq!(output.last(), Some(&1));
+    assert_eq!(consumer.try_pop(), Some(2));
 }
 
 #[test]

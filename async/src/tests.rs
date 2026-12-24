@@ -86,6 +86,23 @@ fn push_pop_slice() {
 }
 
 #[test]
+fn iterator_transfers_stop_at_each_end() {
+    use futures::FutureExt;
+
+    for capacity in [1, 3] {
+        let (mut producer, mut consumer) = AsyncHeapRb::new(capacity).split();
+        let mut steps = [Some(1), None, Some(2), None, None, Some(3), None].into_iter();
+        let mut items = core::iter::from_fn(|| steps.next().flatten()).peekable();
+        for expected in [Some(1), Some(2), None, Some(3)] {
+            let count = usize::from(expected.is_some());
+            assert_eq!(producer.push_iter_all(&mut items).now_or_never(), Some(Ok(count)));
+            assert_eq!(consumer.try_pop(), expected);
+            assert!(consumer.is_empty());
+        }
+    }
+}
+
+#[test]
 fn push_pop_vec() {
     let (prod, cons) = AsyncHeapRb::<usize>::new(3).split();
     execute!(

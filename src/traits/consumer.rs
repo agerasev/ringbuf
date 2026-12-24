@@ -159,8 +159,13 @@ pub trait Consumer: Observer + crate::traits::RawConsumer {
         Self::Item: Copy,
     {
         unsafe { self.prepare_read() };
-        crate::ExactError::check(items.len(), self.capacity().get(), self.occupied_len())?;
-        self.pop_slice(items);
+        let capacity = self.capacity().get();
+        let (left, right) = self.as_slices();
+        crate::ExactError::check(items.len(), capacity, left.len() + right.len())?;
+        let (first, second) = items.split_at_mut(items.len().min(left.len()));
+        first.copy_from_slice(&left[..first.len()]);
+        second.copy_from_slice(&right[..second.len()]);
+        unsafe { self.advance_read_index(items.len()) };
         Ok(())
     }
 

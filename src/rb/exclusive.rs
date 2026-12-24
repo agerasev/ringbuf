@@ -65,6 +65,9 @@ impl<R: RbMut> Observer for Exclusive<R> {
     fn read_claimed_index(&self) -> usize {
         self.inner.rb().read_claimed_index()
     }
+    fn read_index_for_vacancy(&self) -> usize {
+        self.inner.rb().read_index_for_vacancy()
+    }
 }
 
 impl<R: RbMut> Presence for Exclusive<R>

@@ -107,10 +107,12 @@ outlive their deferred endpoint. `pop_iter` follows its endpoint's publication
 policy. Advanced code imports the raw traits for explicit cursor updates.
 
 Use `retained_len` for published items plus outstanding reader claims and
-`queued_len` for items owned by the RB. Observer statistics are advisory under
-concurrency; they are not coherent snapshots. The compatibility `occupied_len`
-reports an endpoint's visible range and should not be used to distinguish these
-ownership states.
+`queued_len` for items owned by the RB. The underlying ownership boundaries are
+available on every endpoint through `read_released_index` and `read_claimed_index`.
+A deferred producer uses `read_index_for_vacancy` to bound its writable slots.
+Calling `fetch` makes newly released slots available to it. The compatibility
+`occupied_len` reports the endpoint's visible range. Concurrent observer
+statistics can reflect updates from different instants.
 
 `push_slice`/`pop_slice` still make partial progress. `try_push_slice`/
 `try_pop_slice` are immediate and all-or-none. `try_push_array`/`try_pop_array`
@@ -134,8 +136,10 @@ Streaming `push_all`/`pop_all` may exceed capacity and return either the complet
 count or `TransferError { completed, reason }`. The old `*_exact` spelling is a
 compatibility forwarder to streaming behavior. Iterator transfers report progress;
 both waiting adapters borrow a caller-owned `Peekable` to retain unsent values
-after closure or cancellation. Pass `&mut iter` to `push_iter_all` after
-constructing `iter` with `.peekable()`. Async futures also expose the completed count.
+after closure or cancellation. Construct `iter` with `.peekable()` and pass
+`&mut iter` to async `push_iter_all` or blocking `push_all_iter`. A successful
+call consumes the first `None`, so a later call can resume a non-fused iterator.
+Async futures also expose the completed count.
 
 `async_transfer` never removes an item merely to hold it while awaiting destination
 space. Cancellation leaves undelivered items in the source. With `None`, source

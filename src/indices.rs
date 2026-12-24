@@ -9,9 +9,11 @@ use portable_atomic::{AtomicUsize, Ordering};
 /// Stores all three cursors of a ring buffer.
 ///
 /// # Safety
-/// Loads must return the corresponding cursor, and setters must store it before
-/// returning or unwinding. Implementations that are `Sync` must acquire published
-/// writes/releases on loads and release preceding item accesses on stores.
+/// Each load must return its cursor and each setter must store the supplied value.
+/// For valid cursor values, all loads and setters must complete without unwinding.
+/// The buffer may read a cursor after moving an item and may update both read
+/// cursors before notifying the producer. Implementations that are `Sync` must
+/// acquire published writes/releases on loads and release preceding item accesses on stores.
 /// No method may access the item storage or call user code.
 pub unsafe trait Indices {
     fn new(released: usize, claimed: usize, published: usize) -> Self;

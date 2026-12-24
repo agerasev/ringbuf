@@ -27,7 +27,7 @@ pub fn modulus<O: Observer + ?Sized>(this: &O) -> NonZeroUsize {
 #[inline]
 pub fn add_mod(left: usize, right: usize, modulus: NonZeroUsize) -> usize {
     debug_assert!(left < modulus.get() && right < modulus.get());
-    if modulus.get().is_power_of_two() {
+    if modulus.is_power_of_two() {
         // Preserve the bitmask fast path for power-of-two capacities.
         left.wrapping_add(right) & (modulus.get() - 1)
     } else {
