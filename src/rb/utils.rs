@@ -24,14 +24,28 @@ pub fn debug_assert_indices(capacity: usize, read: usize, write: usize) {
 /// Actual indices are taken modulo `capacity`.
 ///
 /// The first range starts from `start`. If the first slice is empty then second slice is empty too.
+#[inline]
 pub fn ranges(capacity: NonZeroUsize, start: usize, end: usize) -> (Range<usize>, Range<usize>) {
+    let cap = capacity.get();
+    if let Some(two_cap) = cap.checked_mul(2) {
+        if start < two_cap && end < two_cap {
+            let (head_wrap, head_rem) = if start < cap { (false, start) } else { (true, start - cap) };
+            let (tail_wrap, tail_rem) = if end < cap { (false, end) } else { (true, end - cap) };
+            return if head_wrap == tail_wrap {
+                (head_rem..tail_rem, 0..0)
+            } else {
+                (head_rem..cap, 0..tail_rem)
+            };
+        }
+    }
+
     let (head_quo, head_rem) = (start / capacity, start % capacity);
     let (tail_quo, tail_rem) = (end / capacity, end % capacity);
 
     if head_quo % 2 == tail_quo % 2 {
         (head_rem..tail_rem, 0..0)
     } else {
-        (head_rem..capacity.get(), 0..tail_rem)
+        (head_rem..cap, 0..tail_rem)
     }
 }
 
